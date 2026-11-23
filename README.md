@@ -5,7 +5,7 @@
   # AirServe
 
   **轻量本地静态 Web 服务器，支持一键导出单文件便携 EXE**
-  
+
   *免配置即开即用 · 自动避让可用端口 · SPA 路由支持 · 单文件免安装交付*
 
   <p align="center">
@@ -16,9 +16,15 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-orange?style=flat-square" alt="License"></a>
   </p>
 
+  <p align="center">
+    <a href="#中文介绍">中文</a> · <a href="#english">English</a>
+  </p>
+
 </div>
 
 ---
+
+<a id="中文介绍"></a>
 
 ## 应用预览
 
@@ -48,7 +54,7 @@
 | 功能特性 | 说明 |
 | :--- | :--- |
 | **开箱即用静态服务** | 选择或拖入包含 `index.html` 的目录，秒级启动本地 HTTP 服务。 |
-| **一键导出单文件 EXE** | 采用原生 C# 动态编译技术，将整个静态项目封包成独立的 `.exe`。**导出端与接收端实现“双向零依赖”**（无需预装 Python 或打包工具），接收方双击直达网页，关闭即销毁。 |
+| **一键导出单文件 EXE** | 采用原生 C# 动态编译技术，将整个静态项目封包成独立的 `.exe`。**导出端与接收端实现"双向零依赖"**（无需预装 Python 或打包工具），接收方双击直达网页，关闭即销毁。 |
 | **自动避让可用端口** | 自由指定端口；若遇端口占用，工具本体与导出的演示包**均会自动递增寻找空闲端口**，永远告别端口冲突或启动假死。 |
 | **SPA 单页应用原生支持** | 默认启用单页应用路由回退 (`--spa`) 与防缓存请求头，完美适配 Vue Router / React Router。 |
 | **轻量高效，非 Electron** | 服务内核基于 Rust 构建的 [Miniserve](https://github.com/svenstaro/miniserve)，界面调用系统原生 WebView，拒绝臃肿体积与高内存占用。 |
@@ -65,7 +71,7 @@
 </div>
 
 1. **选择目录**：选择包含前端构建产物（如 `dist/`）的文件夹；
-2. **一键导出**：点击 **“导出独立 EXE”**，生成一个便携单文件；
+2. **一键导出**：点击 **"导出独立 EXE"**，生成一个便携单文件；
 3. **分发演示**：将单个 `.exe` 发送给客户或领导，对方双击即可体验，关闭窗口即停止，干净省心。
 
 ---
@@ -116,3 +122,114 @@ build_win.bat
 ## 开源许可证
 
 本项目基于 [MIT License](LICENSE) 开源发布。
+
+---
+
+<a id="english"></a>
+
+<div align="center">
+
+# AirServe
+
+**A lightweight local static web server with one-click portable EXE export**
+
+*Zero-config · Auto port selection · SPA routing · Single-file delivery*
+
+</div>
+
+---
+
+## Preview
+
+<div align="center">
+  <img src="airServer.png" alt="AirServe Screenshot" width="480" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15); margin: 16px 0;" />
+</div>
+
+---
+
+## Why AirServe?
+
+When delivering frontend demos or prototypes to clients, developers often run into these problems:
+
+- **No runtime on client machines**: Non-technical users rarely have Node.js, Python, or Nginx installed — starting a local server is impossible for them.
+- **Browser blocks direct file open**: Opening `index.html` directly triggers CORS errors or SPA route 404s due to browser security restrictions.
+- **Zip delivery is messy**: Clients frequently mis-extract archives, lose the entry file, or get confused by folder structures.
+- **CLI servers are fragile**: Port conflicts and leftover background processes are common pain points with terminal-based tools.
+
+**AirServe covers two key workflows**:
+1. **Personal use**: Drag in any static site folder, auto-find an available port, and launch an HTTP server instantly.
+2. **Client delivery**: Export the entire frontend project as a single self-contained `.exe` — the recipient just double-clicks it, no installation required.
+
+---
+
+## Features
+
+| Feature | Description |
+| :--- | :--- |
+| **Instant static server** | Pick or drag a folder with `index.html` — the HTTP server starts in seconds. |
+| **One-click EXE export** | Uses native C# dynamic compilation to bundle the entire static project into a standalone `.exe`. **Zero dependencies on both sides** — no Python or build tools needed on the recipient's machine. Double-click to view, close to stop. |
+| **Auto port selection** | Set any port you like; if it's occupied, both the app and the exported demo package **auto-increment to find a free port** — no more port conflicts or silent startup failures. |
+| **Native SPA support** | SPA fallback routing (`--spa`) and no-cache headers enabled by default, fully compatible with Vue Router and React Router. |
+| **Lightweight, not Electron** | Powered by [Miniserve](https://github.com/svenstaro/miniserve) (Rust) as the server core, with a native WebView UI — tiny binary, minimal memory footprint. |
+| **Smart entry detection** | If you accidentally select the project root, the app auto-detects `index.html` inside `dist/` or `build/`. |
+| **Directory history** | Remembers your recently used folders for quick switching and individual history cleanup. |
+| **Clean exit** | On close, all child processes are recursively terminated — no background port leaks. |
+
+---
+
+## Typical Workflow: Prototype Delivery
+
+<div align="center">
+  <img src="workflow.png" alt="AirServe Workflow" width="700" style="border-radius: 12px; margin: 16px 0;" />
+</div>
+
+1. **Select folder**: Choose the folder containing your built frontend (e.g. `dist/`).
+2. **Export**: Click **"Export Standalone EXE"** to generate a single portable file.
+3. **Deliver**: Send the `.exe` to your client or manager — they double-click to view, close to stop. Done.
+
+---
+
+## Download & Run
+
+### Option 1: Download pre-built binary (recommended)
+
+Go to the [Releases page](https://github.com/Bing-b/AirServerApp/releases) and download the latest version:
+- **Windows**: Download `AirServe.exe` — no installation needed, just run it.
+
+---
+
+### Option 2: Run from source (developers)
+
+1. **Clone the repo**:
+   ```bash
+   git clone https://github.com/Bing-b/AirServerApp.git
+   cd AirServerApp
+   ```
+
+2. **Install Python dependencies**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Launch the app**:
+   ```bash
+   python main.py
+   ```
+
+---
+
+## Build from Source
+
+The project includes a one-click Windows build script:
+
+### Windows (.exe)
+```cmd
+build_win.bat
+```
+Output: `dist/AirServe.exe` — portable, no installation required.
+
+---
+
+## License
+
+This project is open-sourced under the [MIT License](LICENSE).
