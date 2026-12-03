@@ -1,0 +1,26 @@
+# 统一换行符，避免 Windows 开发机把 LF 提交成 CRLF 导致 diff 噪音
+* text=auto eol=lf
+
+# 明确 Markdown 与源码的换行规则
+*.md      text eol=lf
+*.py      text eol=lf
+*.txt     text eol=lf
+*.html    text eol=lf
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+*.sh      text eol=lf
+
+# 二进制文件不做换行转换，也不参与文本 diff
+*.exe     binary
+*.ico     binary
+*.icns    binary
+*.png     binary
+*.jpg     binary
+*.gif     binary
+*.dmg     binary
+*.zip     binary
+*.7z      binary
+
+# GitHub 语言统计：把 Markdown 文档排除在“主语言”之外，
+# 避免 README 占比过高让语言条显示成 Markdown
+*.md      linguist-documentation

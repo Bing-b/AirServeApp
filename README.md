@@ -4,116 +4,143 @@
 
   # AirServe
 
-  **A lightweight local static web server with one-click portable EXE export**
+  **把一个前端项目打包成单个 exe，发给客户双击就能看。**
 
-  *Zero-config · Auto port selection · SPA routing · Single-file delivery*
+  *客户电脑不用装 Node · 不用教解压 zip · 不怕端口冲突 · 关闭即停*
 
   <p align="center">
-    <a href="https://github.com/Bing-b/AirServerApp/releases"><img src="https://img.shields.io/badge/Platform-Windows-007AFF?style=flat-square" alt="Platform"></a>
-    <a href="https://github.com/svenstaro/miniserve"><img src="https://img.shields.io/badge/Core-Miniserve%20(Rust)-DEA584?style=flat-square&logo=rust" alt="Miniserve"></a>
+    <a href="https://github.com/Bing-b/AirServeApp/releases"><img src="https://img.shields.io/badge/下载-Windows%20exe-007AFF?style=flat-square" alt="Platform"></a>
+    <a href="https://github.com/svenstaro/miniserve"><img src="https://img.shields.io/badge/内核-Miniserve%20(Rust)-DEA584?style=flat-square&logo=rust" alt="Miniserve"></a>
     <a href="https://pywebview.flowrl.com/"><img src="https://img.shields.io/badge/GUI-PyWebView%205.0-34C759?style=flat-square" alt="GUI"></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-orange?style=flat-square" alt="License"></a>
   </p>
 
-  <p align="center">
-    <a href="./README.zh-CN.md">中文</a> · English
-  </p>
-
 </div>
 
 ---
 
-## Preview
+## 你会遇到的问题
+
+**场景一：给客户演示前端**
+
+```text
+你:  "这是做好的页面，解压后双击 index.html"
+客户: "打不开啊 / 什么跨域错误 / 页面空白"
+你:  "……要先起个本地服务"
+客户: "什么是本地服务？"
+```
+
+**场景二：给领导看原型**
+
+```text
+你:  "装个 Node，然后 npx serve dist"
+领导: "我不会装"
+```
+
+**场景三：zip 发过去**
+
+```text
+你:  "解压后进 dist 文件夹再双击 index.html"
+对方: 解压到了 dist/dist/ 里面 / 找不到入口 / 直接双击报 CORS
+```
+
+**AirServe 的做法：**
+
+```text
+选文件夹 → 点「导出独立 EXE」→ 得到一个 exe
+发给客户 → 双击打开网页 → 关掉窗口就结束
+```
+
+对方电脑**不需要装任何东西**：不用 Node、不用 Python、不用浏览器插件。单文件、免安装、不留后台进程。
+
+---
+
+## 应用预览
 
 <div align="center">
-  <img src="airServer.png" alt="AirServe Screenshot" width="480" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15); margin: 16px 0;" />
+  <img src="airServer.png" alt="AirServe 软件界面截图" width="480" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15); margin: 16px 0;" />
 </div>
 
 ---
 
-## Why AirServe?
+## 它还能做这些
 
-When delivering frontend demos or prototypes to clients, developers often run into these problems:
-
-- **No runtime on client machines**: Non-technical users rarely have Node.js, Python, or Nginx installed — starting a local server is impossible for them.
-- **Browser blocks direct file open**: Opening `index.html` directly triggers CORS errors or SPA route 404s due to browser security restrictions.
-- **Zip delivery is messy**: Clients frequently mis-extract archives, lose the entry file, or get confused by folder structures.
-- **CLI servers are fragile**: Port conflicts and leftover background processes are common pain points with terminal-based tools.
-
-**AirServe covers two key workflows**:
-1. **Personal use**: Drag in any static site folder, auto-find an available port, and launch an HTTP server instantly.
-2. **Client delivery**: Export the entire frontend project as a single self-contained `.exe` — the recipient just double-clicks it, no installation required.
-
----
-
-## Features
-
-| Feature | Description |
+| 功能 | 说明 |
 | :--- | :--- |
-| **Instant static server** | Pick or drag a folder with `index.html` — the HTTP server starts in seconds. |
-| **One-click EXE export** | Uses native C# dynamic compilation to bundle the entire static project into a standalone `.exe`. **Zero dependencies on both sides** — no Python or build tools needed on the recipient's machine. Double-click to view, close to stop. |
-| **Auto port selection** | Set any port you like; if it's occupied, both the app and the exported demo package **auto-increment to find a free port** — no more port conflicts or silent startup failures. |
-| **Native SPA support** | SPA fallback routing (`--spa`) and no-cache headers enabled by default, fully compatible with Vue Router and React Router. |
-| **Lightweight, not Electron** | Powered by [Miniserve](https://github.com/svenstaro/miniserve) (Rust) as the server core, with a native WebView UI — tiny binary, minimal memory footprint. |
-| **Smart entry detection** | If you accidentally select the project root, the app auto-detects `index.html` inside `dist/` or `build/`. |
-| **Directory history** | Remembers your recently used folders for quick switching and individual history cleanup. |
-| **Clean exit** | On close, all child processes are recursively terminated — no background port leaks. |
+| **一键导出单文件 EXE** | 原生 C# 动态编译，把整个静态项目封成一个独立 exe。**导出端和接收端双向零依赖**，对方双击即用。 |
+| **开箱即用静态服务** | 拖入含 `index.html` 的目录，秒级拉起本地 HTTP 服务，自动打开浏览器。 |
+| **自动避让端口** | 指定端口被占用时，工具本体与导出的 exe **都会自动递增找空闲端口**，告别「启动假死」。 |
+| **SPA 路由原生支持** | 默认启用 `--spa` 回退与禁缓存头，Vue Router / React Router 直接可用。 |
+| **轻量非 Electron** | 内核是 Rust 写的 [Miniserve](https://github.com/svenstaro/miniserve)，界面用系统原生 WebView，体积与内存都小。 |
+| **入口智能定位** | 误选项目根目录时，自动探测 `dist/` 或 `build/` 里的 `index.html`。 |
+| **历史目录记忆** | 记住常开目录，可快捷切换、单独清理。 |
+| **干净退出** | 关窗时递归结束子进程，不留后台端口残留。 |
 
 ---
 
-## Typical Workflow: Prototype Delivery
+## 典型工作流
 
 <div align="center">
-  <img src="workflow.png" alt="AirServe Workflow" width="700" style="border-radius: 12px; margin: 16px 0;" />
+  <img src="workflow.png" alt="AirServe 原型交付工作流" width="700" style="border-radius: 12px; margin: 16px 0;" />
 </div>
 
-1. **Select folder**: Choose the folder containing your built frontend (e.g. `dist/`).
-2. **Export**: Click **"Export Standalone EXE"** to generate a single portable file.
-3. **Deliver**: Send the `.exe` to your client or manager — they double-click to view, close to stop. Done.
+1. **选目录** —— 选 `dist/` 或 `build/` 这类包含 `index.html` 的文件夹；
+2. **导出** —— 点「导出独立 EXE」，得到一个便携单文件；
+3. **交付** —— 把 exe 发给客户/领导，对方双击即可体验，关闭窗口即停止。
 
 ---
 
-## Download & Run
+## 获取与运行
 
-### Option 1: Download pre-built binary (recommended)
+### 方式一：直接下载（推荐，免安装）
 
-Go to the [Releases page](https://github.com/Bing-b/AirServerApp/releases) and download the latest version:
-- **Windows**: Download `AirServe.exe` — no installation needed, just run it.
+前往 [Releases 页面](https://github.com/Bing-b/AirServeApp/releases) 下载最新版：
+
+- **Windows**：下载 `AirServe.exe`，双击即用。
 
 ---
 
-### Option 2: Run from source (developers)
+### 方式二：从源码运行（开发者）
 
-1. **Clone the repo**:
+1. **克隆代码**：
    ```bash
-   git clone https://github.com/Bing-b/AirServerApp.git
-   cd AirServerApp
+   git clone https://github.com/Bing-b/AirServeApp.git
+   cd AirServeApp
    ```
 
-2. **Install Python dependencies**:
+2. **安装 Python 依赖**：
    ```bash
    pip install -r requirements.txt
    ```
 
-3. **Launch the app**:
+3. **启动应用**：
    ```bash
    python main.py
    ```
 
 ---
 
-## Build from Source
+## 本地构建打包
 
-The project includes a one-click Windows build script:
+Windows 一键全量打包脚本：
 
 ```cmd
 build_win.bat
 ```
-Output: `dist/AirServe.exe` — portable, no installation required.
+
+构建产物位于 `dist/AirServe.exe`，免安装直接运行。
 
 ---
 
-## License
+## 技术说明
 
-This project is open-sourced under the [MIT License](LICENSE).
+- **服务内核**：[Miniserve](https://github.com/svenstaro/miniserve)（Rust），来自 `bin/miniserve-win.exe`，未随仓库分发，首次运行或构建时获取。
+- **界面**：PyWebView 5.0 调用系统 WebView，不打包 Chromium。
+- **EXE 导出**：调用系统自带的 C# 编译器（.NET Framework），因此导出的 exe 无需预装运行时。
+
+---
+
+## 开源许可证
+
+本项目基于 [MIT License](LICENSE) 开源发布。
