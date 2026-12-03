@@ -13,7 +13,7 @@ import tempfile
 import uuid
 
 # 确定运行时的基础路径
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 
 if getattr(sys, 'frozen', False):
     BASE_PATH = sys._MEIPASS
