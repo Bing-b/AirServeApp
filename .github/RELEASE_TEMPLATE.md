@@ -51,18 +51,6 @@
 - 导出的 exe 只包含静态资源，不含服务端逻辑
 - macOS 版本暂挂起
 
-## 校验
-
-下载后可核对 SHA256：
-
-```powershell
-Get-FileHash .\AirServe.exe -Algorithm SHA256
-```
-
-```
-<在此填写实际 SHA256>
-```
-
 ## 反馈
 
 - 问题反馈：[Issues](https://github.com/Bing-b/AirServeApp/issues)

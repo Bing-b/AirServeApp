@@ -25,11 +25,6 @@ build_win.bat
 3. Title：`AirServe v1.1.0`
 4. 说明：复制 `.github/RELEASE_TEMPLATE.md`，按实际更新内容改写
 5. 附件：上传 `dist/AirServe.exe`
-6. 计算 SHA256 填进说明：
-
-```powershell
-Get-FileHash .\dist\AirServe.exe -Algorithm SHA256 | Format-List
-```
 
 ## 发版后
 

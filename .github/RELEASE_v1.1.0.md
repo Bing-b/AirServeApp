@@ -43,16 +43,6 @@
 - 仅支持静态站点，仅中文界面
 - macOS 版本暂挂起
 
-## 校验
-
-```powershell
-Get-FileHash .\AirServe.exe -Algorithm SHA256
-```
-
-```
- 41C701C600D168F6D152619B585B329B83EFB0EE54146F13131BD38C32ACD766
-```
-
 ---
 
 问题反馈请附上界面底部的版本号。觉得有用点个 ⭐
