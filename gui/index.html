@@ -477,6 +477,12 @@
         transform: scale(0.94) translateY(0);
       }
 
+      .restart-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+      }
+
       .spin-icon {
         display: inline-block;
         transition: transform 0.4s ease;
@@ -870,12 +876,17 @@
       const openBtn = document.getElementById("open-btn");
 
       // Toast Notice
+      let toastTimer = null;
       function showToast(msg, icon = "✓") {
         const toast = document.getElementById("toast");
         document.getElementById("toast-text").innerText = msg;
         document.getElementById("toast-icon").innerText = icon;
         toast.classList.add("show");
-        setTimeout(() => toast.classList.remove("show"), 2800);
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove("show");
+          toastTimer = null;
+        }, 2800);
       }
 
       // Toggle Auto Port Switch
@@ -888,44 +899,59 @@
       function renderDropdown() {
         dropdownMenu.innerHTML = "";
         if (!recentDirs || recentDirs.length === 0) {
-          dropdownMenu.innerHTML =
-            '<div style="padding:10px; color:var(--text-muted); font-size:12px; text-align:center;">暂无历史记录</div>';
+          const empty = document.createElement("div");
+          empty.style.cssText =
+            "padding:10px; color:var(--text-muted); font-size:12px; text-align:center;";
+          empty.innerText = "暂无历史记录";
+          dropdownMenu.appendChild(empty);
           return;
         }
         recentDirs.forEach((path) => {
           const item = document.createElement("div");
           item.className = "dropdown-item";
-          item.innerHTML = `
-          <span>🕒</span>
-          <span class="dropdown-item-path" title="${path}">${path}</span>
-          <span class="delete-item-btn" title="删除此记录">×</span>
-        `;
+
+          const icon = document.createElement("span");
+          icon.textContent = "🕒";
+
+          const pathEl = document.createElement("span");
+          pathEl.className = "dropdown-item-path";
+          pathEl.title = path;
+          pathEl.textContent = path;
+
+          const deleteBtn = document.createElement("span");
+          deleteBtn.className = "delete-item-btn";
+          deleteBtn.title = "删除此记录";
+          deleteBtn.textContent = "×";
+
+          item.append(icon, pathEl, deleteBtn);
 
           // Click on item body to select
           item.addEventListener("click", async (e) => {
-            if (!e.target.classList.contains("delete-item-btn")) {
-              dirInput.value = path;
-              closeDropdown();
-              // 若服务正在运行，点击历史项自动热切换并重启到新目录
-              if (isRunning) {
-                await doStart(true);
-              }
+            if (e.target === deleteBtn) return;
+            dirInput.value = path;
+            closeDropdown();
+            // 若服务正在运行，点击历史项自动热切换并重启到新目录
+            if (isRunning) {
+              await doStart(true);
             }
           });
 
           // Click delete button
-          const deleteBtn = item.querySelector(".delete-item-btn");
           deleteBtn.addEventListener("click", async (e) => {
             e.stopPropagation();
             if (window.pywebview && window.pywebview.api) {
-              const res = await window.pywebview.api.delete_history_item(path);
-              if (res && res.success) {
-                recentDirs = res.recent_dirs || [];
-                renderDropdown();
-                if (dirInput.value === path) {
-                  dirInput.value = recentDirs.length > 0 ? recentDirs[0] : "";
+              try {
+                const res = await window.pywebview.api.delete_history_item(path);
+                if (res && res.success) {
+                  recentDirs = res.recent_dirs || [];
+                  renderDropdown();
+                  if (dirInput.value === path) {
+                    dirInput.value = recentDirs.length > 0 ? recentDirs[0] : "";
+                  }
+                  showToast("已移除历史目录", "🗑️");
                 }
-                showToast("已移除历史目录", "🗑️");
+              } catch (err) {
+                showToast("移除历史目录失败: " + err, "⚠️");
               }
             }
           });
@@ -936,21 +962,25 @@
         // Clear all history footer
         const footer = document.createElement("div");
         footer.className = "dropdown-footer";
-        footer.innerHTML =
-          '<span class="clear-history-btn">清空全部历史</span>';
-        footer
-          .querySelector(".clear-history-btn")
-          .addEventListener("click", async (e) => {
-            e.stopPropagation();
-            if (window.pywebview && window.pywebview.api) {
+        const clearBtn = document.createElement("span");
+        clearBtn.className = "clear-history-btn";
+        clearBtn.textContent = "清空全部历史";
+        footer.appendChild(clearBtn);
+        clearBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (window.pywebview && window.pywebview.api) {
+            try {
               const res = await window.pywebview.api.clear_history();
               if (res && res.success) {
                 recentDirs = [];
                 renderDropdown();
                 showToast("已清空全部历史记录", "🗑️");
               }
+            } catch (err) {
+              showToast("清空历史失败: " + err, "⚠️");
             }
-          });
+          }
+        });
         dropdownMenu.appendChild(footer);
       }
 
@@ -1057,6 +1087,7 @@
       });
 
       // Drag and Drop Folder Support
+      // WebView2 的 File 对象不含真实路径，真实路径由 pywebview 原生 drop 事件经 onNativeDrop(path) 回传
       const customInputBox = document.querySelector(".custom-input-box");
       ["dragenter", "dragover"].forEach((eventName) => {
         window.addEventListener(eventName, (e) => {
@@ -1074,26 +1105,26 @@
         });
       });
 
-      window.addEventListener("drop", async (e) => {
+      window.addEventListener("drop", (e) => {
         e.preventDefault();
         e.stopPropagation();
         customInputBox.classList.remove("drag-over");
-        if (
-          e.dataTransfer &&
-          e.dataTransfer.files &&
-          e.dataTransfer.files.length > 0
-        ) {
-          const file = e.dataTransfer.files[0];
-          const folderPath = file.path || file.name;
-          if (folderPath) {
-            dirInput.value = folderPath;
-            showToast("已识别拖入路径", "📁");
-            if (isRunning) {
-              await doStart(true);
-            }
-          }
+        // 仅当运行环境本身提供完整路径（如 Electron）时兜底处理
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length > 0 && files[0].path) {
+          window.onNativeDrop(files[0].path);
         }
       });
+
+      window.onNativeDrop = async function (folderPath) {
+        if (!folderPath) return;
+        customInputBox.classList.remove("drag-over");
+        dirInput.value = folderPath;
+        showToast("已识别拖入路径", "📁");
+        if (isRunning) {
+          await doStart(true);
+        }
+      };
 
       // Open in Browser
       openBtn.addEventListener("click", () => {
@@ -1109,6 +1140,27 @@
         }
       });
 
+      // 将界面复位为「未运行」状态
+      function applyStoppedUI(statusLabel = "已停止") {
+        isRunning = false;
+        statusDot.classList.remove("active");
+        statusText.innerText = statusLabel;
+        statusText.style.color = "var(--text-muted)";
+        safariIcon.innerText = "🌐";
+        urlDisplay.innerText = "服务已停止";
+        urlDisplay.classList.remove("active");
+        copyBtn.disabled = true;
+        openBtn.disabled = true;
+
+        // Hero Button morph back to Start
+        heroBtn.disabled = false;
+        heroBtn.className = "hero-btn start";
+        heroIcon.innerText = "▶";
+        heroText.innerText = "启动服务";
+        restartBtn.disabled = false;
+        restartBtn.style.display = "none";
+      }
+
       // Execute Start
       async function doStart(isRestart = false) {
         const dir = dirInput.value.trim();
@@ -1123,19 +1175,24 @@
           return false;
         }
 
+        if (!(window.pywebview && window.pywebview.api)) {
+          showToast("界面桥接尚未就绪，请稍后再试", "⚠️");
+          return false;
+        }
+
         heroBtn.disabled = true;
+        restartBtn.disabled = true;
         heroText.innerText = isRestart ? "正在重启..." : "正在启动...";
 
-        if (window.pywebview && window.pywebview.api) {
+        try {
           const res = await window.pywebview.api.start_server(
             dir,
             port,
             autoPortEnabled,
           );
-          if (res.success) {
+          if (res && res.success) {
             isRunning = true;
             currentPort = res.port;
-            portInput.value = currentPort;
 
             // Transform to Running State
             statusDot.classList.add("active");
@@ -1152,6 +1209,7 @@
             heroBtn.className = "hero-btn stop";
             heroIcon.innerText = "⏹";
             heroText.innerText = "停止服务";
+            restartBtn.disabled = false;
             restartBtn.style.display = "inline-flex";
 
             if (res.port_switched) {
@@ -1164,23 +1222,36 @@
 
             recentDirs = res.recent_dirs || recentDirs;
             return true;
-          } else {
-            heroBtn.disabled = false;
-            heroBtn.className = "hero-btn start";
-            heroIcon.innerText = "▶";
-            heroText.innerText = "启动服务";
-            restartBtn.style.display = "none";
-
-            if (res.suggest_dir) {
-              dirInput.value = res.suggest_dir;
-              showToast(res.message, "💡");
-            } else {
-              showToast(res.message || "启动失败！", "⚠️");
-            }
-            return false;
           }
+
+          // 启动/重启失败：旧服务若仍在运行则保持运行中界面，否则复位为未运行
+          heroBtn.disabled = false;
+          restartBtn.disabled = false;
+          if (res && res.still_running) {
+            heroBtn.className = "hero-btn stop";
+            heroIcon.innerText = "⏹";
+            heroText.innerText = "停止服务";
+            restartBtn.style.display = "inline-flex";
+          } else {
+            applyStoppedUI();
+          }
+
+          if (res && res.suggest_dir) {
+            dirInput.value = res.suggest_dir;
+            showToast(res.message, "💡");
+          } else {
+            showToast((res && res.message) || "启动失败！", "⚠️");
+          }
+          return false;
+        } catch (err) {
+          // 桥接调用异常：先确保后端服务已停止，再复位界面，避免状态错乱
+          try {
+            await window.pywebview.api.stop_server();
+          } catch (_) {}
+          applyStoppedUI();
+          showToast("启动失败: " + err, "⚠️");
+          return false;
         }
-        return false;
       }
 
       // Execute Stop
@@ -1188,23 +1259,7 @@
         if (window.pywebview && window.pywebview.api) {
           const res = await window.pywebview.api.stop_server();
           if (res.success) {
-            isRunning = false;
-            statusDot.classList.remove("active");
-            statusText.innerText = "已停止";
-            statusText.style.color = "var(--text-muted)";
-            safariIcon.innerText = "🌐";
-            urlDisplay.innerText = "服务已停止";
-            urlDisplay.classList.remove("active");
-            copyBtn.disabled = true;
-            openBtn.disabled = true;
-
-            // Hero Button morph back to Start
-            heroBtn.disabled = false;
-            heroBtn.className = "hero-btn start";
-            heroIcon.innerText = "▶";
-            heroText.innerText = "启动服务";
-            restartBtn.style.display = "none";
-
+            applyStoppedUI("已停止");
             showToast("服务已安全停止", "⏹");
             return true;
           }
@@ -1235,14 +1290,27 @@
           return;
         }
 
-        const port = parseInt(portInput.value.trim()) || 8080;
+        const port = parseInt(portInput.value.trim());
+        if (isNaN(port) || port < 1 || port > 65535) {
+          showToast("导出前请输入有效端口 (1-65535)！", "⚠️");
+          return;
+        }
         const folderName =
           dir.split(/[\\/]/).filter(Boolean).pop() || "项目原型";
-        const defaultExeName = `${folderName}_原型演示.exe`;
+        const safeFileName =
+          folderName.replace(/[<>:"/\\|?*]/g, "_") || "项目原型";
+        const defaultExeName = `${safeFileName}_原型演示.exe`;
 
         if (window.pywebview && window.pywebview.api) {
-          const savePath =
-            await window.pywebview.api.save_file_dialog(defaultExeName);
+          let savePath = "";
+          try {
+            savePath = await window.pywebview.api.save_file_dialog(
+              defaultExeName,
+            );
+          } catch (err) {
+            showToast("打开保存对话框失败: " + err, "❌");
+            return;
+          }
           if (!savePath) return;
 
           exportBtn.disabled = true;
@@ -1261,7 +1329,7 @@
             if (res && res.success) {
               showToast("🎉 独立演示程序已导出成功！", "✓");
             } else {
-              showToast(res.message || "导出失败！", "❌");
+              showToast((res && res.message) || "导出失败！", "❌");
             }
           } catch (err) {
             showToast("导出发生异常: " + err, "❌");

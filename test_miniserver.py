@@ -6,11 +6,16 @@ import shutil
 import tempfile
 import urllib.request
 import socket
+import main as app_main
 from main import Api, get_executable_path, is_port_available, find_available_port, load_config, save_config, BASE_PATH
 
 def test_all():
     print("=== 开始 miniServerApp (AirServe) 全量自测 ===")
     tmp_root = tempfile.mkdtemp(prefix="airserve_test_")
+
+    # 隔离配置文件，避免测试覆盖或清空用户的真实历史记录
+    app_main.CONFIG_FILE = os.path.join(tmp_root, ".airserve_config.json")
+    app_main.OLD_CONFIG_FILE = os.path.join(tmp_root, ".miniserve_config.json")
     
     try:
         # 1. 测试内核路径探测
@@ -93,6 +98,12 @@ def test_all():
             spa_body = r.read().decode("utf-8")
             assert "Hello AirServe" in spa_body, "SPA 路由回退未返回 index.html"
 
+        # 重启失败（目录无 index.html）不应误杀正在运行的服务
+        bad_res = api.start_server(empty_dir, active_port, True)
+        assert not bad_res["success"] and bad_res.get("still_running") is True, bad_res
+        with urllib.request.urlopen(f"{base_url}/") as r:
+            assert "Hello AirServe" in r.read().decode("utf-8"), "重启失败后旧服务不应被停止"
+
         print("  -> HTTP 服务响应、防缓存头、SPA 路由回退均完全正常")
 
         # 5. 测试服务停止与清理
@@ -116,7 +127,8 @@ def test_all():
         print("[7/7] 测试独立单文件 EXE 封包与编译 (csc.exe)...")
         if sys.platform == "win32":
             output_exe = os.path.join(tmp_root, "DemoExport.exe")
-            export_res = api.export_standalone_exe(site_dir, output_exe, "自动化测试原型", 8300)
+            export_port = find_available_port(8300)
+            export_res = api.export_standalone_exe(site_dir, output_exe, "自动化测试原型", export_port)
             assert export_res["success"], f"导出失败: {export_res.get('message')}"
             assert os.path.exists(output_exe), "未找到导出的 EXE 文件"
             file_size = os.path.getsize(output_exe)
@@ -128,10 +140,17 @@ def test_all():
             import subprocess
             runner_proc = subprocess.Popen([output_exe])
             try:
-                time.sleep(1.2)
-                with urllib.request.urlopen("http://127.0.0.1:8300/") as r:
-                    body = r.read().decode("utf-8")
-                    assert "Hello AirServe" in body, "导出的 EXE 运行未返回预期的站点内容"
+                ready = False
+                for _ in range(60):
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{export_port}/", timeout=1) as r:
+                            body = r.read().decode("utf-8")
+                            if "Hello AirServe" in body:
+                                ready = True
+                                break
+                    except Exception:
+                        time.sleep(0.2)
+                assert ready, "导出的 EXE 运行未返回预期的站点内容"
                 print("  -> 导出的单文件 EXE 实测启动成功并正常提供 Web 服务！")
             finally:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(runner_proc.pid)],

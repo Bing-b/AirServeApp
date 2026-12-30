@@ -11,6 +11,7 @@ import webview
 import shutil
 import tempfile
 import uuid
+from functools import wraps
 
 # 确定运行时的基础路径
 APP_VERSION = "1.1.0"
@@ -37,20 +38,34 @@ def load_config() -> dict:
         try:
             with open(cfg_to_read, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, dict):
-                    default_config.update(data)
+            if isinstance(data, dict):
+                recent = data.get("recent_dirs")
+                if isinstance(recent, list):
+                    default_config["recent_dirs"] = [d for d in recent if isinstance(d, str)]
+                last_port = data.get("last_port")
+                if isinstance(last_port, int) and not isinstance(last_port, bool) and 1 <= last_port <= 65535:
+                    default_config["last_port"] = last_port
+                auto_port = data.get("auto_port")
+                if isinstance(auto_port, bool):
+                    default_config["auto_port"] = auto_port
         except Exception:
             pass
     return default_config
 
 
 def save_config(config: dict):
-    """保存配置到本地文件"""
+    """原子写入配置到本地文件，避免中途退出导致配置损坏"""
+    tmp_path = CONFIG_FILE + ".tmp"
     try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, CONFIG_FILE)
     except Exception:
-        pass
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
 
 
 def is_port_available(port: int, host: str = "127.0.0.1") -> bool:
@@ -70,6 +85,20 @@ def find_available_port(start_port: int, max_tries: int = 50) -> int | None:
         if is_port_available(p):
             return p
     return None
+
+
+def wait_for_server(proc, port: int, timeout: float = 5.0) -> bool:
+    """等待服务进程就绪：进程存活且本地端口可建立连接"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
 
 
 def get_executable_path(base_path: str) -> str | None:
@@ -99,18 +128,32 @@ def get_executable_path(base_path: str) -> str | None:
         return None
 
 
+def synchronized(method):
+    """用实例锁串行化同一 Api 实例上的并发调用"""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class Api:
     """提供给前端 JS 调用的 API 接口"""
     def __init__(self, window_holder: dict):
         self.window_holder = window_holder
         self.server_process = None
         self.current_port = 8080
+        self._lock = threading.RLock()
         self.config = load_config()
 
+    @synchronized
     def get_config(self) -> dict:
         """获取初始化配置"""
         self.config = load_config()
         recent = [d for d in self.config.get("recent_dirs", []) if os.path.exists(d)]
+        if recent != self.config.get("recent_dirs", []):
+            self.config["recent_dirs"] = recent
+            save_config(self.config)
         return {
             "version": APP_VERSION,
             "recent_dirs": recent,
@@ -180,12 +223,17 @@ class Api:
         save_path = os.path.normpath(save_path.strip())
         if not save_path.lower().endswith(".exe"):
             save_path += ".exe"
+        save_parent = os.path.dirname(os.path.abspath(save_path))
+        if not os.path.isdir(save_parent):
+            return {"success": False, "message": f"导出目录不存在:\n{save_parent}"}
 
         project_name = project_name.strip() or "原型演示"
         try:
             port = int(port)
         except Exception:
             port = 8080
+        if not (1 <= port <= 65535):
+            return {"success": False, "message": "端口号必须在 1-65535 之间！"}
 
         # 创建独立临时构建沙箱
         build_id = uuid.uuid4().hex[:8]
@@ -203,7 +251,12 @@ class Api:
 
             # 2. 复制静态文件目录为 site
             site_target = os.path.join(build_tmp, "site")
-            shutil.copytree(target_dir, site_target, dirs_exist_ok=True)
+            shutil.copytree(
+                target_dir,
+                site_target,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(".git", ".DS_Store", "Thumbs.db")
+            )
 
             # 3. 复制图标
             ico_src = os.path.join(BASE_PATH, "gui", "logo.ico")
@@ -254,45 +307,67 @@ namespace AirServeRunner {
             return startingPort;
         }
 
+        static bool WaitForServer(Process proc, int port, int timeoutMs) {
+            Stopwatch sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs) {
+                if (proc.HasExited) return false;
+                try {
+                    using (TcpClient client = new TcpClient()) {
+                        IAsyncResult ar = client.BeginConnect(IPAddress.Loopback, port, null, null);
+                        if (ar.AsyncWaitHandle.WaitOne(200)) {
+                            client.EndConnect(ar);
+                            return true;
+                        }
+                    }
+                } catch {}
+                Thread.Sleep(100);
+            }
+            return false;
+        }
+
         [STAThread]
         static void Main() {
             string tempDir = Path.Combine(Path.GetTempPath(), "airserve_" + Guid.NewGuid().ToString().Substring(0, 8));
             Process miniserve = null;
             try {
-                int targetPort = GetAvailablePort(PORT_PLACEHOLDER);
                 Directory.CreateDirectory(tempDir);
                 string zipPath = Path.Combine(tempDir, "payload.zip");
-                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-                using (FileStream fileStream = new FileStream(zipPath, FileMode.Create)) {
-                    stream.CopyTo(fileStream);
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) {
+                    if (stream == null) throw new Exception("内置资源缺失");
+                    using (FileStream fileStream = new FileStream(zipPath, FileMode.Create)) {
+                        stream.CopyTo(fileStream);
+                    }
                 }
                 
                 ZipFile.ExtractToDirectory(zipPath, tempDir);
                 try { File.Delete(zipPath); } catch {}
                 
+                int targetPort = GetAvailablePort(PORT_PLACEHOLDER);
                 string miniservePath = Path.Combine(tempDir, "bin", "miniserve-win.exe");
                 miniserve = Process.Start(new ProcessStartInfo {
                     FileName = miniservePath,
-                    Arguments = "--index index.html --spa --port " + targetPort + " --header \\\"Cache-Control: no-cache, no-store, must-revalidate\\\" site",
+                    Arguments = "--interfaces 127.0.0.1 --index index.html --spa --port " + targetPort + " --header \\\"Cache-Control: no-cache, no-store, must-revalidate\\\" --header \\\"Pragma: no-cache\\\" --header \\\"Expires: 0\\\" site",
                     WorkingDirectory = tempDir,
                     WindowStyle = ProcessWindowStyle.Hidden,
                     CreateNoWindow = true
                 });
+                if (miniserve == null) throw new Exception("无法启动内置服务进程");
+                if (!WaitForServer(miniserve, targetPort, 10000)) {
+                    throw new Exception(miniserve.HasExited ? "内置服务进程异常退出" : "等待本地服务启动超时");
+                }
                 
-                Thread.Sleep(500);
                 Process.Start(new ProcessStartInfo("http://127.0.0.1:" + targetPort + "/?t=" + DateTimeOffset.Now.ToUnixTimeSeconds()) { UseShellExecute = true });
                 
                 MessageBox.Show("【NAME_PLACEHOLDER】原型演示服务运行中！\\n\\n🌐 访问地址：http://127.0.0.1:" + targetPort + "\\n\\n提示：页面已在默认浏览器中打开。\\n点击【确定】退出并停止本地服务。", "AirServe", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                
+            } catch (Exception ex) {
+                MessageBox.Show("启动失败: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            } finally {
                 try {
                     if (miniserve != null && !miniserve.HasExited) {
                         miniserve.Kill();
                         miniserve.WaitForExit(3000);
                     }
                 } catch {}
-            } catch (Exception ex) {
-                MessageBox.Show("启动失败: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            } finally {
                 for (int i = 0; i < 5; i++) {
                     try {
                         if (Directory.Exists(tempDir)) {
@@ -317,7 +392,7 @@ namespace AirServeRunner {
             cs_code = cs_code.replace("PORT_PLACEHOLDER", str(port))
             cs_code = cs_code.replace("NAME_PLACEHOLDER", clean_name)
             cs_path = os.path.join(build_tmp, "stub.cs")
-            with open(cs_path, "w", encoding="utf-8") as f:
+            with open(cs_path, "w", encoding="utf-8-sig") as f:
                 f.write(cs_code)
                 
             # 6. 调用 Windows 系统自带的 csc.exe 编译为独立 EXE
@@ -337,6 +412,7 @@ namespace AirServeRunner {
                 "/reference:System.IO.Compression.FileSystem.dll",
                 "/reference:System.Windows.Forms.dll",
                 f"/resource:{payload_zip}",
+                "/codepage:65001",
                 "/optimize"
             ]
             if os.path.exists(ico_target):
@@ -372,6 +448,7 @@ namespace AirServeRunner {
             except Exception:
                 pass
 
+    @synchronized
     def delete_history_item(self, directory: str) -> dict:
         """删除指定的一条历史目录"""
         norm_dir = os.path.normpath(directory.strip())
@@ -382,28 +459,26 @@ namespace AirServeRunner {
         save_config(self.config)
         return {"success": True, "recent_dirs": recent}
 
+    @synchronized
     def clear_history(self) -> dict:
         """清空所有历史目录"""
         self.config["recent_dirs"] = []
         save_config(self.config)
         return {"success": True, "recent_dirs": []}
 
+    def is_running(self) -> bool:
+        """当前服务进程是否仍在运行"""
+        return bool(self.server_process and self.server_process.poll() is None)
+
+    @synchronized
     def start_server(self, target_dir: str, port: int, auto_port: bool) -> dict:
         """启动静态文件服务"""
-        if self.server_process:
-            self.stop_server()
-            # 稍作等待以确保操作系统释放 TCP 端口，避免重启时误判定端口占用并自增
-            for _ in range(10):
-                if is_port_available(port):
-                    break
-                time.sleep(0.05)
-
         target_dir = os.path.normpath(target_dir.strip())
         if not os.path.exists(target_dir):
-            return {"success": False, "message": f"目录不存在:\n{target_dir}"}
+            return {"success": False, "message": f"目录不存在:\n{target_dir}", "still_running": self.is_running()}
 
         if not os.path.isdir(target_dir):
-            return {"success": False, "message": f"所选路径不是有效文件夹:\n{target_dir}"}
+            return {"success": False, "message": f"所选路径不是有效文件夹:\n{target_dir}", "still_running": self.is_running()}
 
         # 检查目录下是否存在 index.html 入口文件
         index_file = os.path.join(target_dir, "index.html")
@@ -415,26 +490,43 @@ namespace AirServeRunner {
                 return {
                     "success": False,
                     "message": "当前目录未包含 index.html，已自动为您定位到子目录 dist！请再次点击启动。",
-                    "suggest_dir": os.path.normpath(os.path.join(target_dir, "dist"))
+                    "suggest_dir": os.path.normpath(os.path.join(target_dir, "dist")),
+                    "still_running": self.is_running()
                 }
             elif os.path.exists(build_index):
                 return {
                     "success": False,
                     "message": "当前目录未包含 index.html，已自动为您定位到子目录 build！请再次点击启动。",
-                    "suggest_dir": os.path.normpath(os.path.join(target_dir, "build"))
+                    "suggest_dir": os.path.normpath(os.path.join(target_dir, "build")),
+                    "still_running": self.is_running()
                 }
             else:
                 return {
                     "success": False,
-                    "message": "所选文件夹内未找到 index.html 入口文件！请选择包含 index.html 的静态目录。"
+                    "message": "所选文件夹内未找到 index.html 入口文件！请选择包含 index.html 的静态目录。",
+                    "still_running": self.is_running()
                 }
 
         try:
             port = int(port)
             if not (1 <= port <= 65535):
-                return {"success": False, "message": "端口号必须在 1-65535 之间"}
-        except ValueError:
-            return {"success": False, "message": "端口号必须为整数"}
+                return {"success": False, "message": "端口号必须在 1-65535 之间", "still_running": self.is_running()}
+        except (ValueError, TypeError):
+            return {"success": False, "message": "端口号必须为整数", "still_running": self.is_running()}
+        requested_port = port
+
+        exe_path = get_executable_path(BASE_PATH)
+        if not exe_path:
+            return {"success": False, "message": "找不到 bin 目录下的 miniserve 服务程序！", "still_running": self.is_running()}
+
+        # 全部参数校验通过后再停止旧服务，避免切换失败时把正在运行的服务误杀
+        if self.server_process:
+            self.stop_server()
+            # 稍作等待以确保操作系统释放 TCP 端口，避免重启时误判定端口占用并自增
+            for _ in range(40):
+                if is_port_available(port):
+                    break
+                time.sleep(0.05)
 
         port_switched = False
         if not is_port_available(port):
@@ -444,19 +536,16 @@ namespace AirServeRunner {
                     port = next_port
                     port_switched = True
                 else:
-                    return {"success": False, "message": f"端口 {port} 及后续端口均被占用"}
+                    return {"success": False, "message": f"端口 {port} 及后续端口均被占用", "still_running": self.is_running()}
             else:
-                return {"success": False, "message": f"端口 {port} 已被占用，请更换端口"}
-
-        exe_path = get_executable_path(BASE_PATH)
-        if not exe_path:
-            return {"success": False, "message": "找不到 bin 目录下的 miniserve 服务程序！"}
+                return {"success": False, "message": f"端口 {port} 已被占用，请更换端口", "still_running": self.is_running()}
 
         self.current_port = port
 
         try:
             cmd = [
                 exe_path,
+                "--interfaces", "127.0.0.1",
                 "--index", "index.html",
                 "--spa",
                 "--port", str(port),
@@ -490,13 +579,25 @@ namespace AirServeRunner {
             threading.Thread(target=drain, args=(self.server_process.stdout,), daemon=True).start()
             threading.Thread(target=drain, args=(self.server_process.stderr,), daemon=True).start()
 
-            # 记录历史目录
+            # 等待 miniserve 真正监听端口后再判定成功并打开浏览器
+            if not wait_for_server(self.server_process, port):
+                exited = self.server_process.poll() is not None
+                kill_process_tree(self.server_process)
+                self.server_process = None
+                return {
+                    "success": False,
+                    "message": "本地服务进程启动失败，请检查端口占用或安全软件拦截。" if exited else "本地服务启动超时，请稍后重试。",
+                    "still_running": self.is_running()
+                }
+
+            # 记录历史目录（刷新磁盘配置避免覆盖其他改动）
+            self.config = load_config()
             recent = self.config.get("recent_dirs", [])
             if target_dir in recent:
                 recent.remove(target_dir)
             recent.insert(0, target_dir)
             self.config["recent_dirs"] = recent[:10]
-            self.config["last_port"] = port
+            self.config["last_port"] = requested_port
             self.config["auto_port"] = auto_port
             save_config(self.config)
 
@@ -511,8 +612,9 @@ namespace AirServeRunner {
             }
 
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": str(e), "still_running": self.is_running()}
 
+    @synchronized
     def stop_server(self) -> dict:
         """彻底停止静态文件服务并销毁子进程树"""
         if self.server_process:
@@ -541,12 +643,17 @@ def kill_process_tree(proc):
                 stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0
             )
+            try:
+                proc.wait(timeout=3.0)
+            except Exception:
+                pass
         else:
             proc.terminate()
             proc.wait(timeout=1.0)
     except Exception:
         try:
             proc.kill()
+            proc.wait(timeout=2.0)
         except Exception:
             pass
 
@@ -561,6 +668,26 @@ def configure_window():
     time.sleep(0.15)  # 等待窗口句柄创建完成
     try:
         user32 = ctypes.windll.user32
+        # 显式声明 64 位句柄/指针类型，避免默认 c_int 截断 HWND/HICON
+        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.LoadImageW.argtypes = [
+            ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint,
+            ctypes.c_int, ctypes.c_int, ctypes.c_uint
+        ]
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = ctypes.c_int
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.SetWindowPos.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint
+        ]
+        user32.SetWindowPos.restype = ctypes.c_int
+
         hwnd = user32.FindWindowW(None, "AirServe")
         if hwnd:
             # 1. 设置原生 Logo 图标
@@ -613,15 +740,21 @@ def ensure_single_instance() -> bool:
     if platform.system() == "Windows":
         try:
             import ctypes
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             user32 = ctypes.windll.user32
+            kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+            kernel32.CreateMutexW.restype = ctypes.c_void_p
+            user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 
             ERROR_ALREADY_EXISTS = 183
             mutex_name = "Local\\AirServe_SingleInstance_Mutex_Lock"
             mutex = kernel32.CreateMutexW(None, False, mutex_name)
-            last_error = kernel32.GetLastError()
+            last_error = ctypes.get_last_error()
 
-            if last_error == ERROR_ALREADY_EXISTS:
+            if mutex and last_error == ERROR_ALREADY_EXISTS:
                 # 已经有实例在运行，查找并置顶已有窗口
                 hwnd = user32.FindWindowW(None, "AirServe")
                 if hwnd:
@@ -629,6 +762,9 @@ def ensure_single_instance() -> bool:
                     user32.ShowWindow(hwnd, 9)
                     user32.SetForegroundWindow(hwnd)
                 return False
+
+            if not mutex:
+                return True
 
             _SINGLE_INSTANCE_MUTEX = mutex
             return True
@@ -642,6 +778,34 @@ def ensure_single_instance() -> bool:
             return True
         except Exception:
             return False
+
+
+def bind_native_drop(window):
+    """绑定 pywebview 原生 drop 事件，把拖入文件/目录的真实路径回传给前端"""
+    def on_loaded():
+        try:
+            from webview.dom import DOMEventHandler
+            target = window.dom.get_element(".card-config")
+            if not target:
+                return
+
+            def on_drop(event):
+                try:
+                    files = (event.get("dataTransfer") or {}).get("files") or []
+                    path = next((f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")), None)
+                    if path:
+                        window.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({json.dumps(path)})")
+                except Exception as e:
+                    print("Native drop handler error:", e)
+
+            target.on("drop", DOMEventHandler(on_drop, prevent_default=True))
+        except Exception as e:
+            print("Bind drop handler error:", e)
+
+    try:
+        window.events.loaded += on_loaded
+    except Exception as e:
+        print("Bind drop event error:", e)
 
 
 def main():
@@ -690,6 +854,7 @@ def main():
 
     window.events.closing += on_closing
     window.events.closed += on_closing
+    bind_native_drop(window)
     webview.start(func=on_shown, debug=False)
 
 
@@ -701,7 +866,11 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         import traceback
-        with open("crash.log", "w") as f:
-            f.write(traceback.format_exc())
+        try:
+            crash_path = os.path.join(tempfile.gettempdir(), "airserve_crash.log")
+            with open(crash_path, "w", encoding="utf-8") as f:
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
 
 
